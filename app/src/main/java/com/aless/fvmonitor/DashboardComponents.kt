@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
@@ -169,13 +170,15 @@ fun DashboardScreen(viewModel: MainViewModel) {
 
             BatteryTotalCard(
                 iBattTotal = telemetry.iBattTotal,
-                eKWh = telemetry.eKWh,
                 socPercent = telemetry.socPercent,
                 socWarning = telemetry.socWarning,
                 ocvVoltage = telemetry.estimatedOcv,
                 lastCycleAh = telemetry.lastCycleAh,
+                currentCycleAh = telemetry.currentCycleAh,
                 capacityCycleInProgress = telemetry.capacityCycleInProgress
             )
+
+            RawTelemetryCard(telemetry.rawTel, telemetry.iBattTotal)
 
             Text("Controllo Carico e Comandi", fontWeight = FontWeight.Bold, fontSize = 16.sp)
             CommandControlCard(
@@ -716,7 +719,7 @@ fun StateHeaderCard(t: TelemetryData) {
 }
 
 @Composable
-fun BatteryTotalCard(iBattTotal: Float, eKWh: Float, socPercent: Int, socWarning: Boolean, ocvVoltage: Float, lastCycleAh: Float?, capacityCycleInProgress: Boolean) {
+fun BatteryTotalCard(iBattTotal: Float, socPercent: Int, socWarning: Boolean, ocvVoltage: Float, lastCycleAh: Float?, currentCycleAh: Float?, capacityCycleInProgress: Boolean) {
     val absCurrent = abs(iBattTotal)
     val (statusLabel, statusColor) = remember(iBattTotal) {
         when {
@@ -754,14 +757,21 @@ fun BatteryTotalCard(iBattTotal: Float, eKWh: Float, socPercent: Int, socWarning
                 )
             }
             Text(
-                text = lastCycleAh?.let { "Capacità stimata ultimo ciclo: %.1f Ah".format(it) }
-                    ?: "Capacità stimata: in attesa del primo ciclo completo",
+                text = if (capacityCycleInProgress) {
+                    "Ah ciclo corrente: ${currentCycleAh?.let { "%.1f Ah".format(it) } ?: "—"}"
+                } else {
+                    "Ah ciclo corrente: non attivo"
+                },
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium
             )
-            if (capacityCycleInProgress) {
-                Text("Misura del ciclo in corso…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            Text(
+                text = lastCycleAh?.let { "Ah ultimo ciclo completato: %.1f Ah · valido".format(it) }
+                    ?: "Ah ultimo ciclo completato: non disponibile · non valido",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (lastCycleAh != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Spacer(modifier = Modifier.height(4.dp))
             LinearProgressIndicator(
                 progress = { socPercent / 100f },
@@ -792,13 +802,7 @@ fun BatteryTotalCard(iBattTotal: Float, eKWh: Float, socPercent: Int, socWarning
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text("OCV Stimata: %.2fV".format(ocvVoltage), fontSize = 11.sp, color = Color.Gray)
-                    Text(
-                        text = "%.4f kWh".format(eKWh),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF4CAF50)
-                    )
+                    Text("Tensione a vuoto stimata (OCV): %.2f V".format(ocvVoltage), fontSize = 11.sp, color = Color.Gray)
                 }
             }
         }
@@ -855,6 +859,49 @@ fun GroupCard(g: GroupData, modifier: Modifier = Modifier) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text("PROT: ${g.prot}", color = Color(0xFFF44336), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 Text("TRIG: ${g.trig}", color = Color(0xFFF44336), fontSize = 10.sp)
+            }
+        }
+    }
+}
+
+@Composable
+fun RawTelemetryCard(rawTel: String, displayedIbatTotal: Float) {
+    var expanded by remember { mutableStateOf(false) }
+    val originalIbat = remember(rawTel) {
+        rawTel.split(';').firstOrNull { it.startsWith("IbatTot=") }
+            ?.substringAfter('=')?.toFloatOrNull()
+    }
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Diagnostica telemetria TEL", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "Nascondi" else "Mostra TEL")
+                }
+            }
+            if (expanded) {
+                Text(
+                    text = originalIbat?.let { "IbatTot originale Arduino: %+.2f A".format(it) }
+                        ?: "IbatTot originale Arduino: non presente",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp
+                )
+                Text(
+                    text = "Corrente interpretata dall'app (segno invertito): %+.2f A".format(displayedIbatTotal),
+                    fontSize = 12.sp
+                )
+                Text(
+                    text = rawTel.ifBlank { "In attesa della prima riga TEL…" },
+                    modifier = Modifier.fillMaxWidth(),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    softWrap = true,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

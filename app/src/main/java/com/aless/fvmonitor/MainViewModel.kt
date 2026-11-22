@@ -221,10 +221,12 @@ class MainViewModel(context: Context) : ViewModel() {
                     ?: _telemetry.value.socPercent,
                 socWarning = map["SOCwarn"] == "1",
                 lastCycleAh = if (map["AhCicloValido"] == "1") map["AhCiclo"]?.toFloatOrNull() else null,
+                currentCycleAh = map["AhCicloCorrente"]?.toFloatOrNull(),
                 capacityCycleInProgress = map["AhCicloInCorso"] == "1",
                 simulationMode = map["sim"] == "1",
                 releSpring = map["rele_spring"] ?: map["spring"] ?: "OFF",
-                groups = listOf(g1, g2, g3)
+                groups = listOf(g1, g2, g3),
+                rawTel = line
             )
 
         } catch (e: Exception) {

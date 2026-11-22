@@ -27,10 +27,12 @@ data class TelemetryData(
     val socPercent: Int = 50,
     val socWarning: Boolean = false,
     val lastCycleAh: Float? = null,
+    val currentCycleAh: Float? = null,
     val capacityCycleInProgress: Boolean = false,
     val simulationMode: Boolean = false,
     val releSpring: String = "OFF",
-    val groups: List<GroupData> = listOf(GroupData(1), GroupData(2), GroupData(3))
+    val groups: List<GroupData> = listOf(GroupData(1), GroupData(2), GroupData(3)),
+    val rawTel: String = ""
 ) {
     val v24Effective: Float
         get() {
