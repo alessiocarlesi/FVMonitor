@@ -32,7 +32,8 @@ data class TelemetryData(
     val simulationMode: Boolean = false,
     val releSpring: String = "OFF",
     val groups: List<GroupData> = listOf(GroupData(1), GroupData(2), GroupData(3)),
-    val rawTel: String = ""
+    val rawTel: String = "",
+    val loadControlMode: String? = null
 ) {
     val v24Effective: Float
         get() {
@@ -62,5 +63,4 @@ data class TelemetryData(
                 v24Effective
             }
         }
-
 }

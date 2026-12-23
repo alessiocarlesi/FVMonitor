@@ -40,10 +40,9 @@ fun DashboardScreen(viewModel: MainViewModel) {
     val currentHost by viewModel.host.collectAsState()
     val currentPort by viewModel.port.collectAsState()
 
-    val calV24 by viewModel.calV24.collectAsState()
-    val calG1 by viewModel.calG1.collectAsState()
-    val calG2 by viewModel.calG2.collectAsState()
-    val calG3 by viewModel.calG3.collectAsState()
+    val megaCalibration by viewModel.megaCalibration.collectAsState()
+    val calibrationSaveMessage by viewModel.calibrationSaveMessage.collectAsState()
+    val isSavingCalibration by viewModel.isSavingCalibration.collectAsState()
     val otaStatus by viewModel.otaStatus.collectAsState()
     val otaProgress by viewModel.otaProgress.collectAsState()
     val isUploading by viewModel.isUploading.collectAsState()
@@ -71,13 +70,14 @@ fun DashboardScreen(viewModel: MainViewModel) {
         SettingsDialog(
             initialHost = currentHost,
             initialPort = currentPort,
-            initialV24 = calV24,
-            initialG1 = calG1,
-            initialG2 = calG2,
-            initialG3 = calG3,
+            megaCalibration = megaCalibration,
+            calibrationSaveMessage = calibrationSaveMessage,
+            isSavingCalibration = isSavingCalibration,
+            canSaveCalibration = isConnected && !isUploading && megaCalibration != null,
             onDismiss = { showSettingsDialog = false },
-            onSave = { newHost, newPort, cV24, cG1, cG2, cG3 ->
-                viewModel.updateSettings(newHost, newPort, cV24, cG1, cG2, cG3)
+            onSave = viewModel::saveMegaCalibration,
+            onConnect = { host, port ->
+                viewModel.updateConnectionSettings(host, port)
                 showSettingsDialog = false
             }
         )
@@ -136,7 +136,10 @@ fun DashboardScreen(viewModel: MainViewModel) {
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(end = 4.dp)
                     )
-                    IconButton(onClick = { showSettingsDialog = true }) {
+                    IconButton(onClick = {
+                        viewModel.clearCalibrationSaveMessage()
+                        showSettingsDialog = true
+                    }) {
                         Icon(Icons.Default.Settings, contentDescription = "Impostazioni")
                     }
                     IconButton(onClick = { viewModel.connect() }) {
@@ -183,6 +186,7 @@ fun DashboardScreen(viewModel: MainViewModel) {
             Text("Controllo Carico e Comandi", fontWeight = FontWeight.Bold, fontSize = 16.sp)
             CommandControlCard(
                 releSpringState = telemetry.releSpring,
+                loadControlMode = telemetry.loadControlMode,
                 isConnected = isConnected,
                 onSendCommand = { cmd -> viewModel.sendCommand(cmd) }
             )
@@ -259,24 +263,32 @@ private fun getLogColor(log: String): Color {
 fun SettingsDialog(
     initialHost: String,
     initialPort: Int,
-    initialV24: Float,
-    initialG1: Float,
-    initialG2: Float,
-    initialG3: Float,
+    megaCalibration: MegaVoltageCalibration?,
+    calibrationSaveMessage: String,
+    isSavingCalibration: Boolean,
+    canSaveCalibration: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, Int, Float, Float, Float, Float) -> Unit
+    onSave: (MegaVoltageCalibration) -> Unit,
+    onConnect: (String, Int) -> Unit
 ) {
     var hostText by remember { mutableStateOf(initialHost) }
     var portText by remember { mutableStateOf(initialPort.toString()) }
-    var v24Text by remember { mutableStateOf(initialV24.toString()) }
-    var g1Text by remember { mutableStateOf(initialG1.toString()) }
-    var g2Text by remember { mutableStateOf(initialG2.toString()) }
-    var g3Text by remember { mutableStateOf(initialG3.toString()) }
-    var showLegenda by remember { mutableStateOf(false) }
+    var v24Edit by remember { mutableStateOf<String?>(null) }
+    var g1Edit by remember { mutableStateOf<String?>(null) }
+    var g2Edit by remember { mutableStateOf<String?>(null) }
+    var g3Edit by remember { mutableStateOf<String?>(null) }
+    val currentFields = megaCalibration?.wireValues()?.split(';').orEmpty()
+    val v24Text = v24Edit ?: currentFields.getOrNull(0).orEmpty()
+    val g1Text = g1Edit ?: currentFields.getOrNull(1).orEmpty()
+    val g2Text = g2Edit ?: currentFields.getOrNull(2).orEmpty()
+    val g3Text = g3Edit ?: currentFields.getOrNull(3).orEmpty()
+    val values = MegaVoltageCalibration.parse(v24Text, g1Text, g2Text, g3Text)
+    val port = portText.toIntOrNull()?.takeIf { it in 1..65535 }
+    val editable = canSaveCalibration && !isSavingCalibration
 
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Configurazione & Taratura") },
+        onDismissRequest = { if (!isSavingCalibration) onDismiss() },
+        title = { Text("Configurazione e taratura") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -286,98 +298,79 @@ fun SettingsDialog(
                     value = hostText,
                     onValueChange = { hostText = it },
                     label = { Text("Indirizzo IP / Host") },
-                    singleLine = true
+                    singleLine = true,
+                    enabled = !isSavingCalibration
                 )
                 OutlinedTextField(
                     value = portText,
                     onValueChange = { portText = it },
                     label = { Text("Porta TCP") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
+                    singleLine = true,
+                    enabled = !isSavingCalibration
                 )
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
                 TextButton(
-                    onClick = { showLegenda = !showLegenda },
-                    modifier = Modifier.fillMaxWidth()
+                    onClick = { port?.let { onConnect(hostText.trim(), it) } },
+                    enabled = !isSavingCalibration && hostText.isNotBlank() && port != null
                 ) {
-                    Text(if (showLegenda) "📖 Nascondi Legenda Comandi" else "📖 Legenda Comandi Custom (Avanzati)")
-                }
-
-                if (showLegenda) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text("Sintassi Comandi Custom:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Text("• REBOOT / RESET_HARDWARE : Riavvio completo del firmware Arduino via Watchdog", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFD32F2F))
-                            Text("• RESET / RESET_PROT : Sblocco e riarmo automatico dei LATCH di protezione batterie", fontSize = 11.sp)
-                            Text("• CLEAR_EVT / CLEAR_EVENT : Azzeramento messaggio ultimo evento/errore", fontSize = 11.sp)
-                            Text("• LOAD:ON / LOAD:OFF / LOAD:AUTO : Controllo relè carico Spring", fontSize = 11.sp)
-                            Text("• CAL:V24=x.xxxx : Taratura al volo del fattore di scala Bus V24", fontSize = 11.sp)
-                            Text("• CAL:G1=x.xxxx : Taratura fattore VLow Gruppo 1", fontSize = 11.sp)
-                            Text("• CAL:G2=x.xxxx : Taratura fattore VLow Gruppo 2", fontSize = 11.sp)
-                            Text("• CAL:G3=x.xxxx : Taratura fattore VLow Gruppo 3", fontSize = 11.sp)
-                            Text("• RSSI=xx : Aggiornamento manuale del livello segnale Wi-Fi (dBm)", fontSize = 11.sp)
-                        }
-                    }
+                    Text("Salva connessione")
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                Text("Coefficienti Moltiplicativi Taratura:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text("Coefficienti salvati nel Mega", fontWeight = FontWeight.Bold)
+                if (megaCalibration == null) {
+                    Text("Collega il Mega con firmware v9 o successivo per leggere e salvare la taratura.")
+                }
                 OutlinedTextField(
                     value = v24Text,
-                    onValueChange = { v24Text = it },
+                    onValueChange = { v24Edit = it },
                     label = { Text("Coeff. Bus V24") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
+                    singleLine = true,
+                    enabled = editable
                 )
                 OutlinedTextField(
                     value = g1Text,
-                    onValueChange = { g1Text = it },
+                    onValueChange = { g1Edit = it },
                     label = { Text("Coeff. G1 VLow") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
+                    singleLine = true,
+                    enabled = editable
                 )
                 OutlinedTextField(
                     value = g2Text,
-                    onValueChange = { g2Text = it },
+                    onValueChange = { g2Edit = it },
                     label = { Text("Coeff. G2 VLow") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
+                    singleLine = true,
+                    enabled = editable
                 )
                 OutlinedTextField(
                     value = g3Text,
-                    onValueChange = { g3Text = it },
+                    onValueChange = { g3Edit = it },
                     label = { Text("Coeff. G3 VLow") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
+                    singleLine = true,
+                    enabled = editable
                 )
+                if (editable && values == null) {
+                    Text("Inserisci quattro coefficienti tra 0,50001 e 1,49999.")
+                }
+                if (calibrationSaveMessage.isNotEmpty()) Text(calibrationSaveMessage)
+                CommandLegend()
             }
         },
         confirmButton = {
             Button(
-                onClick = {
-                    val port = portText.toIntOrNull() ?: 8888
-                    val cV24 = v24Text.toFloatOrNull() ?: 1.0f
-                    val cG1 = g1Text.toFloatOrNull() ?: 1.0f
-                    val cG2 = g2Text.toFloatOrNull() ?: 1.0f
-                    val cG3 = g3Text.toFloatOrNull() ?: 1.0f
-                    onSave(hostText.trim(), port, cV24, cG1, cG2, cG3)
-                }
+                onClick = { values?.let(onSave) },
+                enabled = editable && values != null
             ) {
-                Text("Salva e Connetti")
+                Text("Salva taratura")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Annulla")
+            TextButton(onClick = onDismiss, enabled = !isSavingCalibration) {
+                Text("Chiudi")
             }
         }
     )
@@ -572,12 +565,48 @@ fun SimulationControlCard(
 }
 
 @Composable
+private fun CommandLegend() {
+    var expanded by remember { mutableStateOf(false) }
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(if (expanded) "Nascondi legenda" else "Legenda comandi Mega")
+    }
+    if (expanded) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text("Taratura salvata nel Mega dal firmware v8", fontWeight = FontWeight.SemiBold)
+            Text("Invia un comando per volta. Sostituisci il numero con il coefficiente che vuoi impostare.", fontSize = 12.sp)
+            Text("CAL:V24=0.97653   Bus 24 V", fontSize = 12.sp)
+            Text("CAL:G1=0.95407   Gruppo 1", fontSize = 12.sp)
+            Text("CAL:G2=0.94806   Gruppo 2", fontSize = 12.sp)
+            Text("CAL:G3=0.95674   Gruppo 3", fontSize = 12.sp)
+            Text("TEL mostra i coefficienti in uso sul Mega.", fontSize = 12.sp)
+            Text("REBOOT   Riavvia il Mega", fontSize = 12.sp)
+            Text("CLEAR_EVT   Cancella l’ultimo evento", fontSize = 12.sp)
+            Text("LOAD:ON / LOAD:OFF / LOAD:AUTO   Imposta il relè Spring", fontSize = 12.sp)
+            Text("RESET_PROT   Riarma le protezioni batterie", fontSize = 12.sp)
+            Text("SIM:ON / SIM:OFF   Attiva o termina la simulazione", fontSize = 12.sp)
+            Text("SIM:SET;V24=26;IBAT=0;IPV=0   Imposta i valori simulati", fontSize = 12.sp)
+            Text("RSSI=-60   Imposta il valore del segnale riportato in TEL", fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
 fun CommandControlCard(
     releSpringState: String,
+    loadControlMode: String?,
     isConnected: Boolean,
     onSendCommand: (String) -> Unit
 ) {
     var customCmdText by remember { mutableStateOf("") }
+    val modeLabel = when (loadControlMode?.uppercase()) {
+        "AUTO" -> "AUTO"
+        "MAN_ON", "MAN_OFF" -> "MANUALE"
+        else -> null
+    }
+    val springStatus = modeLabel?.let { "$it $releSpringState" } ?: releSpringState
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -588,7 +617,7 @@ fun CommandControlCard(
             ) {
                 Text("Relè Spring / Carico:", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 Text(
-                    text = releSpringState,
+                    text = springStatus,
                     fontWeight = FontWeight.Bold,
                     color = if (releSpringState.contains("ON")) Color(0xFF4CAF50) else Color(0xFFF44336),
                     fontSize = 14.sp
@@ -634,7 +663,7 @@ fun CommandControlCard(
                 OutlinedTextField(
                     value = customCmdText,
                     onValueChange = { customCmdText = it },
-                    label = { Text("Comando Custom (es. REBOOT)") },
+                    label = { Text("Comando Mega") },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -650,6 +679,7 @@ fun CommandControlCard(
                     Text("Invia")
                 }
             }
+            CommandLegend()
         }
     }
 }
